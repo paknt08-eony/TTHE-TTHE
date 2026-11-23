@@ -19,7 +19,7 @@
     *{box-sizing:border-box}
     body{margin:0;min-height:100vh;background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.6;
       display:flex;align-items:center;justify-content:center;padding:24px 16px}
-    .card{width:100%;max-width:420px;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+    .card{width:100%;max-width:480px;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
     .bib{background:var(--track);color:#fff;padding:10px 22px;display:flex;justify-content:space-between;
       font-family:var(--display);letter-spacing:.1em;text-transform:uppercase;font-size:.9rem}
     .inner{padding:28px 22px 26px;display:flex;flex-direction:column;gap:18px}
@@ -41,6 +41,31 @@
     .status.err{color:#b3362a}
     .foot{font-size:12px;color:var(--muted);text-align:center;margin:0}
     [hidden]{display:none!important}
+    h2{font-family:var(--display);font-weight:600;font-size:1rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:22px 0 10px}
+    .drop{border:2px dashed var(--line);border-radius:10px;padding:16px;text-align:center;cursor:pointer;display:block}
+    .drop:hover,.drop.over{border-color:var(--track)}
+    .drop small{display:block;color:var(--muted);font-size:12px}
+    .drop input{position:absolute;opacity:0;width:1px;height:1px}
+    .preview{border:1px solid var(--line);border-radius:10px;margin-top:12px;overflow:hidden}
+    .preview .date{background:var(--track-soft);padding:8px 12px;font-size:13px;font-weight:600}
+    .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line)}
+    .stat{background:var(--surface);padding:10px 12px}
+    .stat .k{font-size:11px;color:var(--muted)}
+    .stat .v{font-family:var(--display);font-weight:700;font-size:1.7rem;line-height:1.1;font-variant-numeric:tabular-nums}
+    .marks{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px;font-size:13px}
+    .mark{border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-variant-numeric:tabular-nums}
+    .mark b{color:var(--track)}
+    .checks{list-style:none;margin:0;padding:0 12px 10px;font-size:13px}
+    .checks li::before{content:"✓ ";color:#2f7d55;font-weight:700}
+    .checks li.bad::before{content:"✕ ";color:#b3362a}
+    .preview button{margin:0 12px 12px;width:calc(100% - 24px);background:var(--track);border-color:var(--track);color:#fff}
+    .runs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+    .run{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}
+    .run .main{font-weight:600;font-variant-numeric:tabular-nums}
+    .run .sub{color:var(--muted);font-size:12px;grid-column:1}
+    .run .del{grid-row:1/3;grid-column:2;width:auto;padding:6px 10px;font-size:12px;color:var(--muted)}
+    .run .del.confirm{color:#b3362a;border-color:#b3362a}
+    .empty{color:var(--muted);font-size:13px;margin:0}
   </style>
 </head>
 <body>
@@ -69,8 +94,29 @@
             <div class="mail" id="email"></div>
           </div>
         </div>
-        <p class="tag" style="margin-top:12px">로그인됐어요. 다음 단계에서 이 화면에 기록 올리기와 대결 기능이 들어와요.</p>
-        <button id="logoutBtn" type="button" style="margin-top:12px">로그아웃</button>
+        <h2>기록 올리기</h2>
+        <label class="drop" id="drop" for="gpx">
+          <strong>GPX 파일 선택</strong>
+          <small>삼성 헬스·가민·스트라바에서 내보낸 실외 러닝 기록</small>
+          <input type="file" id="gpx" accept=".gpx,application/gpx+xml,application/xml,text/xml">
+        </label>
+        <div class="preview" id="preview" hidden>
+          <div class="date" id="pvDate"></div>
+          <div class="stats">
+            <div class="stat"><div class="k">거리</div><div class="v" id="pvDist"></div></div>
+            <div class="stat"><div class="k">운동 시간</div><div class="v" id="pvTime"></div></div>
+            <div class="stat"><div class="k">평균 페이스</div><div class="v" id="pvPace"></div></div>
+          </div>
+          <div class="marks" id="pvMarks"></div>
+          <ul class="checks" id="pvChecks"></ul>
+          <button id="saveBtn" type="button">이 기록 저장하기</button>
+        </div>
+
+        <h2>내 기록</h2>
+        <ul class="runs" id="runs"></ul>
+        <p class="empty" id="noRuns" hidden>아직 저장한 기록이 없어요. 위에서 GPX 파일을 올려보세요.</p>
+
+        <button id="logoutBtn" type="button" style="margin-top:20px">로그아웃</button>
       </section>
 
       <p class="status" id="status">불러오는 중…</p>
@@ -91,7 +137,133 @@
     const loginError = urlParams.get('error_description');
     const setStatus = (msg, isErr) => { $('status').textContent = msg; $('status').className = 'status' + (isErr ? ' err' : ''); };
 
+    // ── GPX 분석 (1단계 분석기와 같은 계산) ─────────────────────────
+    function hav(a,b){
+      const R=6371000, r=Math.PI/180;
+      const dLat=(b.lat-a.lat)*r, dLon=(b.lon-a.lon)*r;
+      const s=Math.sin(dLat/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dLon/2)**2;
+      return 2*R*Math.asin(Math.sqrt(s));
+    }
+    const fmtTime=s=>{s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;
+      return h?`${h}:${String(m).padStart(2,'0')}:${String(x).padStart(2,'0')}`:`${m}:${String(x).padStart(2,'0')}`};
+    const fmtPace=sPerKm=>{const m=Math.floor(sPerKm/60),s=Math.round(sPerKm%60);return s===60?`${m+1}'00"`:`${m}'${String(s).padStart(2,'0')}"`};
+    const fmtDate=d=>new Date(d).toLocaleString('ko-KR',{month:'long',day:'numeric',weekday:'short',hour:'2-digit',minute:'2-digit'});
+
+    function analyze(text){
+      const doc=new DOMParser().parseFromString(text,'application/xml');
+      if(doc.getElementsByTagName('parsererror').length) throw new Error('GPX 파일 형식이 아니에요. 러닝 앱에서 "GPX로 내보내기"로 받은 파일인지 확인해 주세요.');
+      const nodes=[...doc.getElementsByTagName('trkpt')];
+      if(nodes.length<2) throw new Error('이동 기록이 없어요. 실제로 달린 기록 파일을 올려 주세요.');
+      const pts=nodes.map(n=>{const tm=n.getElementsByTagName('time')[0];
+        return {lat:+n.getAttribute('lat'),lon:+n.getAttribute('lon'),t:tm?Date.parse(tm.textContent):NaN}});
+      if(pts.some(p=>isNaN(p.t))) throw new Error('파일에 시간 정보가 없어요. 운동을 마친 뒤 내보낸 기록 파일이어야 해요.');
+      pts.sort((a,b)=>a.t-b.t);
+      // 10초 넘게 기록이 끊기면 멈춘 것으로 보고 거리·시간에서 빼요
+      let dist=0, active=0, pausedSec=0, splits=[], splitStart=0, nextKm=1000;
+      for(let i=1;i<pts.length;i++){
+        const d=hav(pts[i-1],pts[i]), dt=(pts[i].t-pts[i-1].t)/1000;
+        if(dt<=0) continue;
+        if(dt>10){ pausedSec+=dt; continue; }
+        const before=dist, a0=active; dist+=d; active+=dt;
+        while(d>0 && dist>=nextKm){
+          const tAt=a0+(nextKm-before)/d*dt;
+          splits.push(Math.round((tAt-splitStart)*10)/10); splitStart=tAt; nextKm+=1000;
+        }
+      }
+      const et=doc.getElementsByTagName('exercisetype')[0], ty=doc.getElementsByTagName('type')[0];
+      const kind= et ? {src:'samsung',val:et.textContent.trim()} : ty ? {src:'text',val:ty.textContent.trim().toLowerCase()} : null;
+      return {
+        started_at:new Date(pts[0].t).toISOString(),
+        distance_m:Math.round(dist), active_sec:Math.round(active), paused_sec:Math.round(pausedSec),
+        splits, fingerprint:pts[0].t+'_'+Math.round(dist/10),
+        source:doc.documentElement.getAttribute('creator')||null, kind
+      };
+    }
+    // 대결 거리(3·5·10km) 지점까지 걸린 시간
+    const timeAt=(splits,km)=>splits.length>=km ? splits.slice(0,km).reduce((a,b)=>a+b,0) : null;
+    function marksHtml(splits){
+      return [3,5,10].map(km=>{const t=timeAt(splits,km);
+        return t ? `<span class="mark">${km}km <b>${fmtTime(t)}</b></span>` : '';}).join('');
+    }
+    function runChecks(r){
+      const out=[];
+      out.push(r.distance_m>=3000 ? ['ok','대결 최소 거리(3km) 이상이에요'] : ['bad','3km보다 짧아서 대결에는 쓸 수 없어요 (저장은 돼요)']);
+      const kmh=(r.distance_m/1000)/(r.active_sec/3600);
+      let isRun;
+      if(r.kind && r.kind.src==='samsung') isRun = r.kind.val==='1002';
+      else if(r.kind && r.kind.val) isRun = /run/.test(r.kind.val);
+      else isRun = kmh>=5 && kmh<=22;
+      out.push(isRun ? ['ok','달리기 기록이에요'] : ['bad','달리기 기록이 아닌 것 같아요']);
+      return {list:out, canSave:isRun};
+    }
+
+    // ── 기록 올리기 ───────────────────────────────────────────────
+    let pending=null;
+    function readFile(f){
+      if(!f) return;
+      const rd=new FileReader();
+      rd.onload=()=>{
+        try{
+          const r=analyze(rd.result), c=runChecks(r);
+          pending = c.canSave ? r : null;
+          $('pvDate').textContent=fmtDate(r.started_at)+' · '+(r.source||f.name);
+          $('pvDist').textContent=(r.distance_m/1000).toFixed(2);
+          $('pvTime').textContent=fmtTime(r.active_sec);
+          $('pvPace').textContent=fmtPace(r.active_sec/(r.distance_m/1000));
+          $('pvMarks').innerHTML=marksHtml(r.splits)||'<span class="mark">1km 구간 기록 '+r.splits.length+'개</span>';
+          $('pvChecks').innerHTML=c.list.map(([lv,t])=>`<li class="${lv}">${t}</li>`).join('');
+          $('saveBtn').hidden=!c.canSave; $('saveBtn').disabled=false; $('saveBtn').textContent='이 기록 저장하기';
+          $('preview').hidden=false; setStatus('');
+        }catch(e){ $('preview').hidden=true; pending=null; setStatus(e.message,true); }
+      };
+      rd.readAsText(f);
+    }
+    $('gpx').addEventListener('change',e=>{ readFile(e.target.files[0]); e.target.value=''; });
+    const drop=$('drop');
+    ['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over')}));
+    ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over')}));
+    drop.addEventListener('drop',e=>readFile(e.dataTransfer.files[0]));
+
+    $('saveBtn').addEventListener('click', async ()=>{
+      if(!pending) return;
+      $('saveBtn').disabled=true; $('saveBtn').textContent='저장 중…';
+      const { kind, ...row } = pending;
+      const { error } = await sb.from('runs').insert(row);
+      if(error){
+        $('saveBtn').disabled=false; $('saveBtn').textContent='이 기록 저장하기';
+        if(error.code==='23505') setStatus('이미 올라온 기록이에요. 한 기록은 한 번만 저장할 수 있어요.',true);
+        else setStatus('저장하지 못했어요: '+error.message,true);
+        return;
+      }
+      pending=null; $('preview').hidden=true; setStatus('저장했어요.');
+      loadRuns();
+    });
+
+    // ── 내 기록 목록 ──────────────────────────────────────────────
+    async function loadRuns(){
+      const { data, error } = await sb.from('runs')
+        .select('id,started_at,distance_m,active_sec,splits,source')
+        .order('started_at',{ascending:false}).limit(30);
+      if(error){ setStatus('기록을 불러오지 못했어요: '+error.message,true); return; }
+      $('noRuns').hidden = data.length>0;
+      $('runs').innerHTML = data.map(r=>`
+        <li class="run">
+          <span class="main">${(r.distance_m/1000).toFixed(2)}km · ${fmtTime(r.active_sec)} · ${fmtPace(r.active_sec/(r.distance_m/1000))}/km</span>
+          <span class="sub">${fmtDate(r.started_at)} ${marksHtml(r.splits||[]).replace(/<[^>]+>/g,' ').replace(/\s+/g,' ')}</span>
+          <button class="del" type="button" data-id="${r.id}">삭제</button>
+        </li>`).join('');
+    }
+    $('runs').addEventListener('click', async e=>{
+      const b=e.target.closest('.del'); if(!b) return;
+      if(!b.classList.contains('confirm')){ b.classList.add('confirm'); b.textContent='정말 삭제'; setTimeout(()=>{b.classList.remove('confirm');b.textContent='삭제'},3000); return; }
+      b.disabled=true;
+      const { error } = await sb.from('runs').delete().eq('id', b.dataset.id);
+      if(error) setStatus('삭제하지 못했어요: '+error.message,true); else setStatus('삭제했어요.');
+      loadRuns();
+    });
+
     // 화면을 로그인 상태에 맞게 바꾸기
+    let shownUser=null;
     function show(session){
       const user = session && session.user;
       $('signedOut').hidden = !!user;
@@ -102,7 +274,9 @@
         $('email').textContent = user.email || '';
         if (m.avatar_url) $('avatar').src = m.avatar_url; else $('avatar').removeAttribute('src');
         setStatus('');
+        if(shownUser!==user.id){ shownUser=user.id; loadRuns(); }
       } else {
+        shownUser=null; $('runs').innerHTML=''; $('preview').hidden=true;
         setStatus(loginError ? '로그인 실패: ' + loginError : '', !!loginError);
       }
     }
