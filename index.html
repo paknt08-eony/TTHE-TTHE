@@ -66,6 +66,32 @@
     .run .del{grid-row:1/3;grid-column:2;width:auto;padding:6px 10px;font-size:12px;color:var(--muted)}
     .run .del.confirm{color:#b3362a;border-color:#b3362a}
     .empty{color:var(--muted);font-size:13px;margin:0}
+    .tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:16px}
+    .tabs button{padding:9px;font-size:14px}
+    .tabs button[aria-selected="true"]{background:var(--fg);color:var(--surface);border-color:var(--fg)}
+    .badge{display:inline-block;min-width:18px;padding:0 5px;border-radius:999px;background:var(--track);color:#fff;font-size:11px;line-height:18px}
+    .list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+    .ch{border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+    .ch.hot{border-color:var(--track);box-shadow:inset 3px 0 0 var(--track)}
+    .ch .top{display:flex;align-items:center;gap:10px}
+    .ch img,.ch .ph{width:34px;height:34px;border-radius:50%;object-fit:cover;background:var(--line);flex:0 0 auto}
+    .ch .who2{flex:1;min-width:0}
+    .ch .nm{font-weight:600;font-size:14px}
+    .ch .meta{color:var(--muted);font-size:12px}
+    .ch .what{font-family:var(--display);font-weight:700;font-size:1.25rem;letter-spacing:.02em}
+    .ch .msg{background:var(--track-soft);border-radius:8px;padding:6px 10px}
+    .ch .row{display:flex;gap:6px;flex-wrap:wrap}
+    .ch .row>*{flex:1 1 120px;width:auto;padding:8px 10px;font-size:13px}
+    .ch .primary{background:var(--track);border-color:var(--track);color:#fff}
+    .vs{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border-radius:8px;overflow:hidden}
+    .vs>div{background:var(--surface);padding:8px 10px}
+    .vs .k{font-size:11px;color:var(--muted)}
+    .vs .v{font-family:var(--display);font-weight:700;font-size:1.4rem;font-variant-numeric:tabular-nums}
+    .vs .v.wait{font-family:var(--body);font-weight:500;font-size:13px;color:var(--muted)}
+    select,input[type=text]{font:500 14px var(--body);padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);width:100%}
+    .bests{display:flex;gap:6px;flex-wrap:wrap}
+    .bests span{border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:12px;font-variant-numeric:tabular-nums}
+    .dim{opacity:.6}
   </style>
 </head>
 <body>
@@ -94,6 +120,34 @@
             <div class="mail" id="email"></div>
           </div>
         </div>
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" id="tabBattle" aria-selected="true">대결 <span class="badge" id="inBadge" hidden></span></button>
+          <button type="button" role="tab" id="tabRuns" aria-selected="false">내 기록</button>
+        </div>
+
+        <div id="paneBattle">
+          <h2>받은 도전</h2>
+          <ul class="list" id="inList"></ul>
+          <p class="empty" id="inEmpty">들어온 도전이 없어요.</p>
+
+          <h2>진행 중인 대결</h2>
+          <ul class="list" id="activeList"></ul>
+          <p class="empty" id="activeEmpty">진행 중인 대결이 없어요. 아래에서 러너를 골라 도전해 보세요.</p>
+
+          <h2>보낸 도전</h2>
+          <ul class="list" id="outList"></ul>
+          <p class="empty" id="outEmpty">보낸 도전이 없어요.</p>
+
+          <h2>러너 찾기</h2>
+          <ul class="list" id="runnerList"></ul>
+          <p class="empty" id="runnerEmpty">아직 다른 러너가 없어요.</p>
+
+          <h2>끝난 대결</h2>
+          <ul class="list" id="doneList"></ul>
+          <p class="empty" id="doneEmpty">끝난 대결이 없어요.</p>
+        </div>
+
+        <div id="paneRuns" hidden>
         <h2>기록 올리기</h2>
         <label class="drop" id="drop" for="gpx">
           <strong>GPX 파일 선택</strong>
@@ -115,6 +169,7 @@
         <h2>내 기록</h2>
         <ul class="runs" id="runs"></ul>
         <p class="empty" id="noRuns" hidden>아직 저장한 기록이 없어요. 위에서 GPX 파일을 올려보세요.</p>
+        </div>
 
         <button id="logoutBtn" type="button" style="margin-top:20px">로그아웃</button>
       </section>
@@ -235,16 +290,18 @@
         else setStatus('저장하지 못했어요: '+error.message,true);
         return;
       }
-      pending=null; $('preview').hidden=true; setStatus('저장했어요.');
-      loadRuns();
+      pending=null; $('preview').hidden=true; setStatus('저장했어요. 진행 중인 대결이 있으면 대결 탭에서 이 기록을 낼 수 있어요.');
+      await loadRuns(); loadBattles();
     });
 
     // ── 내 기록 목록 ──────────────────────────────────────────────
+    let myRuns=[];
     async function loadRuns(){
       const { data, error } = await sb.from('runs')
         .select('id,started_at,distance_m,active_sec,splits,source')
         .order('started_at',{ascending:false}).limit(30);
       if(error){ setStatus('기록을 불러오지 못했어요: '+error.message,true); return; }
+      myRuns = data;
       $('noRuns').hidden = data.length>0;
       $('runs').innerHTML = data.map(r=>`
         <li class="run">
@@ -258,8 +315,163 @@
       if(!b.classList.contains('confirm')){ b.classList.add('confirm'); b.textContent='정말 삭제'; setTimeout(()=>{b.classList.remove('confirm');b.textContent='삭제'},3000); return; }
       b.disabled=true;
       const { error } = await sb.from('runs').delete().eq('id', b.dataset.id);
-      if(error) setStatus('삭제하지 못했어요: '+error.message,true); else setStatus('삭제했어요.');
+      if(error) setStatus(error.code==='23503' ? '대결에 낸 기록은 지울 수 없어요.' : '삭제하지 못했어요: '+error.message,true); else setStatus('삭제했어요.');
       loadRuns();
+    });
+
+    // ── 탭 ─────────────────────────────────────────────────────────
+    function selectTab(which){
+      $('tabBattle').setAttribute('aria-selected', which==='battle');
+      $('tabRuns').setAttribute('aria-selected', which==='runs');
+      $('paneBattle').hidden = which!=='battle';
+      $('paneRuns').hidden = which!=='runs';
+    }
+    $('tabBattle').addEventListener('click',()=>selectTab('battle'));
+    $('tabRuns').addEventListener('click',()=>selectTab('runs'));
+
+    // ── 대결 ────────────────────────────────────────────────────────
+    const esc = t => String(t ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    function left(ts){
+      const ms=new Date(ts)-Date.now(); if(ms<=0) return '시간 지남';
+      const h=Math.floor(ms/3600000); if(h>=24) return `${Math.floor(h/24)}일 ${h%24}시간 남음`;
+      return h>0 ? `${h}시간 남음` : `${Math.ceil(ms/60000)}분 남음`;
+    }
+    const avatar = p => p && p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="">` : '<span class="ph"></span>';
+    const bestOf = (r,km) => r ? r['best_'+km+'k'] : null;
+
+    let people={}, runners=[], challenges=[], entries=[];
+    async function loadBattles(){
+      const me=shownUser; if(!me) return;
+      const [rn, ch] = await Promise.all([
+        sb.rpc('get_runners'),
+        sb.from('challenges').select('*').order('created_at',{ascending:false}).limit(60)
+      ]);
+      if(rn.error || ch.error){ setStatus('대결 정보를 불러오지 못했어요: '+(rn.error||ch.error).message,true); return; }
+      runners = rn.data; challenges = ch.data;
+      people = {}; runners.forEach(r=>people[r.id]=r);
+      const ids = challenges.map(c=>c.id);
+      entries = [];
+      if(ids.length){
+        const en = await sb.from('challenge_entries').select('challenge_id,user_id,value,run_id').in('challenge_id', ids);
+        if(!en.error) entries = en.data;
+      }
+      renderBattles();
+    }
+
+    function entryOf(cid, uid){ return entries.find(e=>e.challenge_id===cid && e.user_id===uid); }
+
+    function renderBattles(){
+      const me=shownUser, now=Date.now();
+      const other = c => c.challenger_id===me ? c.opponent_id : c.challenger_id;
+      const isLive = c => c.status==='accepted' && new Date(c.ends_at)>now;
+      const incoming = challenges.filter(c=>c.status==='pending' && c.opponent_id===me && new Date(c.expires_at)>now);
+      const outgoing = challenges.filter(c=>c.status==='pending' && c.challenger_id===me && new Date(c.expires_at)>now);
+      const active = challenges.filter(isLive);
+      const done = challenges.filter(c=>c.status==='finished' || (c.status==='accepted' && !isLive(c)));
+      const closed = challenges.filter(c=>['declined','cancelled'].includes(c.status) || (c.status==='pending' && new Date(c.expires_at)<=now));
+
+      $('inBadge').hidden = !incoming.length; $('inBadge').textContent = incoming.length;
+
+      // 받은 도전
+      $('inEmpty').hidden = incoming.length>0;
+      $('inList').innerHTML = incoming.map(c=>{
+        const p=people[c.challenger_id], km=c.rules.distance_km, b=bestOf(p,km);
+        return `<li class="ch hot">
+          <div class="top">${avatar(p)}<div class="who2"><div class="nm">${esc(p?.display_name||'러너')}</div>
+            <div class="meta">기록 ${p?.run_count??0}개 · ${km}km 최고 ${b?fmtTime(b):'없음'} · ${left(c.expires_at)}</div></div></div>
+          <div class="what">${esc(c.title)}</div>
+          ${c.message?`<div class="msg">${esc(c.message)}</div>`:''}
+          <div class="row"><button type="button" class="primary" data-act="accept" data-id="${c.id}">수락 · 7일 대결 시작</button>
+            <button type="button" data-act="decline" data-id="${c.id}">거절</button></div>
+        </li>`;}).join('');
+
+      // 진행 중
+      $('activeEmpty').hidden = active.length>0;
+      $('activeList').innerHTML = active.map(c=>{
+        const o=other(c), p=people[o], km=c.rules.distance_km;
+        const mine=entryOf(c.id,me), theirs=entryOf(c.id,o);
+        const used=new Set(entries.map(e=>e.run_id));
+        const ok=myRuns.filter(r=>new Date(r.started_at)>=new Date(c.accepted_at) && new Date(r.started_at)<new Date(c.ends_at)
+                   && (r.splits||[]).length>=km && !used.has(r.id));
+        const opts=ok.map(r=>`<option value="${r.id}">${fmtDate(r.started_at)} · ${km}km ${fmtTime(timeAt(r.splits,km))}</option>`).join('');
+        return `<li class="ch">
+          <div class="top">${avatar(p)}<div class="who2"><div class="nm">vs ${esc(p?.display_name||'러너')}</div>
+            <div class="meta">${esc(c.title)} · 대결 끝까지 ${left(c.ends_at)}</div></div></div>
+          <div class="vs">
+            <div><div class="k">내 기록</div><div class="v${mine?'':' wait'}">${mine?fmtTime(mine.value):'아직 안 냈어요'}</div></div>
+            <div><div class="k">상대 기록</div><div class="v wait">${theirs?'제출했어요':'아직 안 냈어요'}</div></div>
+          </div>
+          ${ok.length ? `<div class="row"><select data-sel="${c.id}">${opts}</select>
+              <button type="button" class="primary" data-act="submit" data-id="${c.id}">${mine?'더 빠른 기록으로 바꾸기':'이 기록 내기'}</button></div>`
+            : `<p class="meta">대결 기간에 달린 ${km}km 이상 기록을 <b>내 기록</b> 탭에서 올리면 여기서 낼 수 있어요.</p>`}
+        </li>`;}).join('');
+
+      // 보낸 도전
+      $('outEmpty').hidden = outgoing.length>0;
+      $('outList').innerHTML = outgoing.map(c=>{const p=people[c.opponent_id];
+        return `<li class="ch"><div class="top">${avatar(p)}<div class="who2"><div class="nm">${esc(p?.display_name||'러너')}에게</div>
+          <div class="meta">${esc(c.title)} · 답 기다리는 중 · ${left(c.expires_at)}</div></div></div>
+          <div class="row"><button type="button" data-act="cancel" data-id="${c.id}">도전 취소</button></div></li>`;}).join('');
+
+      // 러너 찾기
+      const busy = new Set(challenges.filter(c=>(c.status==='pending' && new Date(c.expires_at)>now) || isLive(c)).map(other));
+      $('runnerEmpty').hidden = runners.length>0;
+      $('runnerList').innerHTML = runners.map(r=>`
+        <li class="ch">
+          <div class="top">${avatar(r)}<div class="who2"><div class="nm">${esc(r.display_name)}</div>
+            <div class="bests">${[3,5,10].map(k=>`<span>${k}km ${bestOf(r,k)?fmtTime(bestOf(r,k)):'—'}</span>`).join('')}</div></div></div>
+          ${busy.has(r.id) ? '<p class="meta">이 러너와 진행 중인 도전이 있어요.</p>' : `
+          <div class="row" data-form="${r.id}" hidden>
+            <select data-km>${[3,5,10].map(k=>`<option value="${k}" ${k===5?'selected':''}>${k}km 달리기</option>`).join('')}</select>
+            <input type="text" data-msg maxlength="200" placeholder="도전 한마디 (선택)">
+          </div>
+          <div class="row"><button type="button" data-act="open" data-id="${r.id}">도전하기</button></div>`}
+        </li>`).join('');
+
+      // 끝난 대결 (+ 거절·취소·만료)
+      const fin = done.map(c=>{
+        const o=other(c), p=people[o], mine=entryOf(c.id,me), theirs=entryOf(c.id,o);
+        return `<li class="ch"><div class="top">${avatar(p)}<div class="who2"><div class="nm">vs ${esc(p?.display_name||'러너')}</div>
+          <div class="meta">${esc(c.title)} · 끝남</div></div></div>
+          <div class="vs"><div><div class="k">내 기록</div><div class="v${mine?'':' wait'}">${mine?fmtTime(mine.value):'안 냄'}</div></div>
+            <div><div class="k">상대 기록</div><div class="v${theirs?'':' wait'}">${theirs?fmtTime(theirs.value):'안 냄'}</div></div></div>
+          <p class="meta">포인트는 다음 단계에서 계산돼요.</p></li>`;});
+      const cl = closed.slice(0,5).map(c=>{const p=people[other(c)];
+        const why = c.status==='declined'?'거절됨':c.status==='cancelled'?'취소됨':'48시간 지나 무효';
+        return `<li class="ch dim"><div class="meta">${esc(c.title)} · ${esc(p?.display_name||'러너')} · ${why}</div></li>`;});
+      $('doneEmpty').hidden = fin.length+cl.length>0;
+      $('doneList').innerHTML = fin.join('') + cl.join('');
+    }
+
+    $('paneBattle').addEventListener('click', async e=>{
+      const b=e.target.closest('button[data-act]'); if(!b) return;
+      const act=b.dataset.act, id=b.dataset.id;
+      if(act==='open'){
+        const f=document.querySelector(`[data-form="${id}"]`);
+        if(f.hidden){ f.hidden=false; b.textContent='도전 보내기'; b.classList.add('primary'); return; }
+        const km=+f.querySelector('[data-km]').value, msg=f.querySelector('[data-msg]').value;
+        b.disabled=true;
+        const { error } = await sb.rpc('create_challenge',{p_opponent:id, p_distance_km:km, p_message:msg});
+        if(error){ b.disabled=false; setStatus(error.message,true); return; }
+        setStatus('도전을 보냈어요. 상대가 48시간 안에 수락하면 대결이 시작돼요.');
+      } else if(act==='accept' || act==='decline'){
+        b.disabled=true;
+        const { error } = await sb.rpc('respond_challenge',{p_id:+id, p_accept:act==='accept'});
+        if(error){ b.disabled=false; setStatus(error.message,true); return; }
+        setStatus(act==='accept' ? '수락했어요. 지금부터 7일 안에 달린 기록으로 겨뤄요.' : '거절했어요.');
+      } else if(act==='cancel'){
+        b.disabled=true;
+        const { error } = await sb.rpc('cancel_challenge',{p_id:+id});
+        if(error){ b.disabled=false; setStatus(error.message,true); return; }
+        setStatus('도전을 취소했어요.');
+      } else if(act==='submit'){
+        const runId=+document.querySelector(`[data-sel="${id}"]`).value;
+        b.disabled=true;
+        const { data, error } = await sb.rpc('submit_run',{p_challenge_id:+id, p_run_id:runId});
+        if(error){ b.disabled=false; setStatus(error.message,true); return; }
+        setStatus('기록을 냈어요: '+fmtTime(data)+'. 두 사람 다 내면 대결이 끝나요.');
+      }
+      loadBattles();
     });
 
     // 화면을 로그인 상태에 맞게 바꾸기
@@ -274,7 +486,7 @@
         $('email').textContent = user.email || '';
         if (m.avatar_url) $('avatar').src = m.avatar_url; else $('avatar').removeAttribute('src');
         setStatus('');
-        if(shownUser!==user.id){ shownUser=user.id; loadRuns(); }
+        if(shownUser!==user.id){ shownUser=user.id; loadRuns().then(loadBattles); }
       } else {
         shownUser=null; $('runs').innerHTML=''; $('preview').hidden=true;
         setStatus(loginError ? '로그인 실패: ' + loginError : '', !!loginError);
