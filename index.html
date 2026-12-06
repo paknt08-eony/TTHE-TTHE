@@ -277,7 +277,8 @@
         cancelledMsg:'도전을 취소했어요.', submitted:'기록을 냈어요: {t}. 두 사람 다 내면 대결이 끝나요.',
         loginFail:'로그인 실패: {m}', toGoogle:'구글 로그인 화면으로 이동해요…',
         loginStartFail:'로그인을 시작하지 못했어요: {m}', loggedOut:'로그아웃했어요.',
-        sessionFail:'로그인 정보를 확인하지 못했어요: {m}'
+        sessionFail:'로그인 정보를 확인하지 못했어요: {m}',
+        autoTag:'자동 연결된 대결', decayLast:'30일 넘게 대결이 없어 누적 포인트에서 {p}점이 줄었어요. 대결을 하나 시작하면 차감이 멈춰요.'
       },
       en: {
         locale:'en-US',
@@ -326,7 +327,8 @@
         cancelledMsg:'Challenge cancelled.', submitted:'Run submitted: {t}. The battle ends when both runners submit.',
         loginFail:'Sign-in failed: {m}', toGoogle:'Opening Google sign-in…',
         loginStartFail:'Couldn’t start sign-in: {m}', loggedOut:'Signed out.',
-        sessionFail:'Couldn’t check your sign-in: {m}'
+        sessionFail:'Couldn’t check your sign-in: {m}',
+        autoTag:'Auto-matched battle', decayLast:'No battles for over 30 days, so {p} points were taken from your total. Start a battle to stop the deduction.'
       }
     };
     // 서버(Supabase 절차)가 보내는 오류 문구를 화면 언어로 바꿔요
@@ -536,12 +538,12 @@
     let people={}, runners=[], challenges=[], entries=[], myPoints=[], board=[];
     async function loadBattles(){
       const me=shownUser; if(!me) return;
-      // 7일이 지난 대결은 먼저 마무리하고 포인트를 줘요
-      await sb.rpc('finalize_due');
+      // 자동 규칙: 48시간 지난 도전 정리, 7일 지난 대결 마무리, 자동 연결, 미활동 차감
+      await sb.rpc('run_auto_rules');
       const [rn, ch, pe, lb] = await Promise.all([
         sb.rpc('get_runners'),
         sb.from('challenges').select('*').order('created_at',{ascending:false}).limit(60),
-        sb.from('point_events').select('challenge_id,points,detail,created_at').order('created_at',{ascending:false}).limit(100),
+        sb.from('point_events').select('challenge_id,points,detail,reason,created_at').order('created_at',{ascending:false}).limit(100),
         sb.rpc('get_leaderboard')
       ]);
       const err = rn.error||ch.error||pe.error||lb.error;
@@ -565,7 +567,9 @@
       $('myQ').textContent = row ? row.quarter_points : 0;
       $('myT').textContent = row ? row.total_points : 0;
       const last = myPoints[0];
-      if(last){
+      if(last && last.reason==='decay'){
+        $('myLast').textContent = tr('decayLast',{p:-last.points});
+      } else if(last){
         const c=challenges.find(x=>x.id===last.challenge_id), o=c?people[c.challenger_id===me?c.opponent_id:c.challenger_id]:null;
         $('myLast').textContent = tr('lastBattle',{title:c?titleOf(c):'', name:o?o.display_name:tr('runner'), pts:(last.points>=0?'+':'')+last.points});
       } else $('myLast').textContent = tr('noLast');
@@ -615,7 +619,7 @@
       const outgoing = challenges.filter(c=>c.status==='pending' && c.challenger_id===me && new Date(c.expires_at)>now);
       const active = challenges.filter(isLive);
       const done = challenges.filter(c=>c.status==='finished' || (c.status==='accepted' && !isLive(c)));
-      const closed = challenges.filter(c=>['declined','cancelled'].includes(c.status) || (c.status==='pending' && new Date(c.expires_at)<=now));
+      const closed = challenges.filter(c=>['declined','cancelled','expired'].includes(c.status) || (c.status==='pending' && new Date(c.expires_at)<=now));
 
       $('inBadge').hidden = !incoming.length; $('inBadge').textContent = incoming.length;
 
@@ -643,7 +647,7 @@
         const opts=ok.map(r=>`<option value="${r.id}">${fmtDate(r.started_at)} · ${km}km ${fmtTime(timeAt(r.splits,km))}</option>`).join('');
         return `<li class="ch">
           <div class="top">${avatar(p)}<div class="who2"><div class="nm">${esc(tr('vs',{name:p?.display_name||tr('runner')}))}</div>
-            <div class="meta">${esc(tr('activeMeta',{title:titleOf(c), left:left(c.ends_at)}))}</div></div></div>
+            <div class="meta">${esc(tr('activeMeta',{title:titleOf(c), left:left(c.ends_at)}))}${c.auto_matched?' · '+tr('autoTag'):''}</div></div></div>
           <div class="vs">
             <div><div class="k">${tr('myRec')}</div><div class="v${mine?'':' wait'}">${mine?fmtTime(mine.value):tr('notYet')}</div></div>
             <div><div class="k">${tr('theirRec')}</div><div class="v wait">${(c.challenger_id===me?c.opponent_submitted:c.challenger_submitted)?tr('theirSubmitted'):tr('notYet')}</div></div>
