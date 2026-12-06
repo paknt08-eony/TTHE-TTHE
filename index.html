@@ -92,6 +92,24 @@
     .bests{display:flex;gap:6px;flex-wrap:wrap}
     .bests span{border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:12px;font-variant-numeric:tabular-nums}
     .dim{opacity:.6}
+    .tabs{grid-template-columns:repeat(3,1fr)}
+    .pts{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+    .pts b{font-family:var(--display);font-size:1.5rem;color:var(--track);font-variant-numeric:tabular-nums}
+    .pts b.zero{color:var(--muted)}
+    .gain{color:#2f7d55;font-weight:600}
+    .me-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border-radius:10px;overflow:hidden;margin-top:4px}
+    .me-sum>div{background:var(--track-soft);padding:10px 12px}
+    .me-sum .k{font-size:11px;color:var(--muted)}
+    .me-sum .v{font-family:var(--display);font-weight:700;font-size:1.8rem;line-height:1.1;font-variant-numeric:tabular-nums}
+    .board{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+    .board li{display:grid;grid-template-columns:32px 34px 1fr auto;gap:10px;align-items:center;padding:8px 12px;border-top:1px solid var(--line);font-size:13px}
+    .board li:first-child{border-top:0}
+    .board li.me{background:var(--track-soft);font-weight:600}
+    .board .rk{font-family:var(--display);font-weight:700;font-size:1.1rem;text-align:center;font-variant-numeric:tabular-nums}
+    .board img,.board .ph{width:30px;height:30px;border-radius:50%;object-fit:cover;background:var(--line)}
+    .board .qp{font-family:var(--display);font-weight:700;font-size:1.2rem;text-align:right;font-variant-numeric:tabular-nums}
+    .board .tot{display:block;font-size:11px;color:var(--muted);font-family:var(--body);font-weight:400}
+    .board .nm2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   </style>
 </head>
 <body>
@@ -122,6 +140,7 @@
         </div>
         <div class="tabs" role="tablist">
           <button type="button" role="tab" id="tabBattle" aria-selected="true">대결 <span class="badge" id="inBadge" hidden></span></button>
+          <button type="button" role="tab" id="tabRank" aria-selected="false">순위</button>
           <button type="button" role="tab" id="tabRuns" aria-selected="false">내 기록</button>
         </div>
 
@@ -145,6 +164,19 @@
           <h2>끝난 대결</h2>
           <ul class="list" id="doneList"></ul>
           <p class="empty" id="doneEmpty">끝난 대결이 없어요.</p>
+        </div>
+
+        <div id="paneRank" hidden>
+          <h2>이번 분기 나</h2>
+          <div class="me-sum">
+            <div><div class="k">리그 순위</div><div class="v" id="myRank">—</div></div>
+            <div><div class="k">분기 포인트</div><div class="v" id="myQ">0</div></div>
+            <div><div class="k">누적 포인트</div><div class="v" id="myT">0</div></div>
+          </div>
+          <p class="meta" id="myLast" style="margin:8px 0 0;font-size:13px;color:var(--muted)"></p>
+          <h2>리그 순위 · <span id="qLabel"></span></h2>
+          <ul class="board" id="board"></ul>
+          <p class="empty" style="margin-top:8px">분기 포인트 순서예요. 분기마다 0점에서 다시 시작하고, 누적 포인트는 계속 남아요.</p>
         </div>
 
         <div id="paneRuns" hidden>
@@ -323,11 +355,14 @@
     function selectTab(which){
       $('tabBattle').setAttribute('aria-selected', which==='battle');
       $('tabRuns').setAttribute('aria-selected', which==='runs');
+      $('tabRank').setAttribute('aria-selected', which==='rank');
+      $('paneRank').hidden = which!=='rank';
       $('paneBattle').hidden = which!=='battle';
       $('paneRuns').hidden = which!=='runs';
     }
     $('tabBattle').addEventListener('click',()=>selectTab('battle'));
     $('tabRuns').addEventListener('click',()=>selectTab('runs'));
+    $('tabRank').addEventListener('click',()=>selectTab('rank'));
 
     // ── 대결 ────────────────────────────────────────────────────────
     const esc = t => String(t ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -339,15 +374,20 @@
     const avatar = p => p && p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="">` : '<span class="ph"></span>';
     const bestOf = (r,km) => r ? r['best_'+km+'k'] : null;
 
-    let people={}, runners=[], challenges=[], entries=[];
+    let people={}, runners=[], challenges=[], entries=[], myPoints=[], board=[];
     async function loadBattles(){
       const me=shownUser; if(!me) return;
-      const [rn, ch] = await Promise.all([
+      // 7일이 지난 대결은 먼저 마무리하고 포인트를 줘요
+      await sb.rpc('finalize_due');
+      const [rn, ch, pe, lb] = await Promise.all([
         sb.rpc('get_runners'),
-        sb.from('challenges').select('*').order('created_at',{ascending:false}).limit(60)
+        sb.from('challenges').select('*').order('created_at',{ascending:false}).limit(60),
+        sb.from('point_events').select('challenge_id,points,detail,created_at').order('created_at',{ascending:false}).limit(100),
+        sb.rpc('get_leaderboard')
       ]);
-      if(rn.error || ch.error){ setStatus('대결 정보를 불러오지 못했어요: '+(rn.error||ch.error).message,true); return; }
-      runners = rn.data; challenges = ch.data;
+      const err = rn.error||ch.error||pe.error||lb.error;
+      if(err){ setStatus('대결 정보를 불러오지 못했어요: '+err.message,true); return; }
+      runners = rn.data; challenges = ch.data; myPoints = pe.data; board = lb.data;
       people = {}; runners.forEach(r=>people[r.id]=r);
       const ids = challenges.map(c=>c.id);
       entries = [];
@@ -355,7 +395,47 @@
         const en = await sb.from('challenge_entries').select('challenge_id,user_id,value,run_id').in('challenge_id', ids);
         if(!en.error) entries = en.data;
       }
-      renderBattles();
+      renderBattles(); renderRank();
+    }
+
+    function renderRank(){
+      const me=shownUser, row=board.find(b=>b.id===me), n=board.length;
+      const now=new Date(), q=Math.floor(now.getMonth()/3)+1;
+      $('qLabel').textContent = `${now.getFullYear()}년 ${q}분기`;
+      $('myRank').textContent = row ? `${row.rank}/${n}` : '—';
+      $('myQ').textContent = row ? row.quarter_points : 0;
+      $('myT').textContent = row ? row.total_points : 0;
+      const last = myPoints[0];
+      if(last){
+        const c=challenges.find(x=>x.id===last.challenge_id), o=c?people[c.challenger_id===me?c.opponent_id:c.challenger_id]:null;
+        $('myLast').textContent = `최근 대결: ${c?c.title:'대결'} vs ${o?o.display_name:'러너'} · ${last.points>=0?'+':''}${last.points}점`;
+      } else $('myLast').textContent = '아직 끝난 대결이 없어요. 대결을 마치면 포인트가 쌓여요.';
+      $('board').innerHTML = board.map(b=>`
+        <li class="${b.id===me?'me':''}"><span class="rk">${b.rank}</span>${avatar(b)}
+          <span class="nm2">${esc(b.display_name)}${b.id===me?' (나)':''}</span>
+          <span class="qp">${b.quarter_points}<span class="tot">누적 ${b.total_points} · 대결 ${b.battles}</span></span></li>`).join('');
+    }
+
+    // 끝난 대결 아래: 받은 포인트와 "나의 변화"
+    function finishLine(c, mine){
+      const ev = myPoints.find(e=>e.challenge_id===c.id), km=c.rules.distance_km;
+      let pts = '';
+      if(ev){
+        const d=ev.detail||{}, bonus=ev.points-(d.submitted?10:0);
+        const why = !d.submitted ? '기록을 내지 않아 참여 점수가 없어요'
+          : `참여 +10 · 결과 ${bonus>=0?'+':''}${bonus} (예상 승률 ${Math.round((d.expected??0.5)*100)}%)`;
+        pts = `<div class="pts"><b class="${ev.points?'':'zero'}">${ev.points>=0?'+':''}${ev.points}점</b><span class="meta">${why}</span></div>`;
+      } else pts = '<p class="meta">두 사람 모두 기록을 내지 않아 포인트가 없어요.</p>';
+      let change = '';
+      if(mine){
+        const before = myRuns.filter(r=>new Date(r.started_at)<new Date(c.accepted_at)).map(r=>timeAt(r.splits||[],km)).filter(Boolean);
+        if(before.length){
+          const prev=Math.min(...before), diff=Math.round(prev-mine.value);
+          change = diff>0 ? `<p class="meta gain">대결 전 내 ${km}km 최고 ${fmtTime(prev)}보다 ${fmtTime(diff)} 빨라졌어요</p>`
+                          : `<p class="meta">대결 전 내 ${km}km 최고는 ${fmtTime(prev)}이에요</p>`;
+        } else change = `<p class="meta">내 첫 ${km}km 기록이에요</p>`;
+      }
+      return pts + change;
     }
 
     function entryOf(cid, uid){ return entries.find(e=>e.challenge_id===cid && e.user_id===uid); }
@@ -399,7 +479,7 @@
             <div class="meta">${esc(c.title)} · 대결 끝까지 ${left(c.ends_at)}</div></div></div>
           <div class="vs">
             <div><div class="k">내 기록</div><div class="v${mine?'':' wait'}">${mine?fmtTime(mine.value):'아직 안 냈어요'}</div></div>
-            <div><div class="k">상대 기록</div><div class="v wait">${theirs?'제출했어요':'아직 안 냈어요'}</div></div>
+            <div><div class="k">상대 기록</div><div class="v wait">${(c.challenger_id===me?c.opponent_submitted:c.challenger_submitted)?'제출했어요 · 끝나면 공개':'아직 안 냈어요'}</div></div>
           </div>
           ${ok.length ? `<div class="row"><select data-sel="${c.id}">${opts}</select>
               <button type="button" class="primary" data-act="submit" data-id="${c.id}">${mine?'더 빠른 기록으로 바꾸기':'이 기록 내기'}</button></div>`
@@ -418,7 +498,7 @@
       $('runnerEmpty').hidden = runners.length>0;
       $('runnerList').innerHTML = runners.map(r=>`
         <li class="ch">
-          <div class="top">${avatar(r)}<div class="who2"><div class="nm">${esc(r.display_name)}</div>
+          <div class="top">${avatar(r)}<div class="who2"><div class="nm">${esc(r.display_name)} <span class="meta">· 누적 ${r.total_points??0}점</span></div>
             <div class="bests">${[3,5,10].map(k=>`<span>${k}km ${bestOf(r,k)?fmtTime(bestOf(r,k)):'—'}</span>`).join('')}</div></div></div>
           ${busy.has(r.id) ? '<p class="meta">이 러너와 진행 중인 도전이 있어요.</p>' : `
           <div class="row" data-form="${r.id}" hidden>
@@ -435,7 +515,7 @@
           <div class="meta">${esc(c.title)} · 끝남</div></div></div>
           <div class="vs"><div><div class="k">내 기록</div><div class="v${mine?'':' wait'}">${mine?fmtTime(mine.value):'안 냄'}</div></div>
             <div><div class="k">상대 기록</div><div class="v${theirs?'':' wait'}">${theirs?fmtTime(theirs.value):'안 냄'}</div></div></div>
-          <p class="meta">포인트는 다음 단계에서 계산돼요.</p></li>`;});
+          ${finishLine(c, mine)}</li>`;});
       const cl = closed.slice(0,5).map(c=>{const p=people[other(c)];
         const why = c.status==='declined'?'거절됨':c.status==='cancelled'?'취소됨':'48시간 지나 무효';
         return `<li class="ch dim"><div class="meta">${esc(c.title)} · ${esc(p?.display_name||'러너')} · ${why}</div></li>`;});
